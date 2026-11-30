@@ -29,3 +29,9 @@ Shortcuts: `Space` play/pause · `←` `→` skip 5s · `/` search · `I` set st
 - **No transcript:** that video has no captions. You can still scrub the video and download clips.
 
 Use this for videos you have the right to clip, such as your own content, content you have permission to use, or fair-use commentary.
+
+## Deploy online (Render)
+The repo includes a `Dockerfile`, so it deploys as one web service:
+Render → **New → Web Service** → pick this repo → Language **Docker** → Free → Deploy.
+On the server, clips are kept in a temp folder for 30 minutes, then deleted.
+If YouTube asks the server to "confirm you're not a bot", paste the contents of your `cookies.txt` into an environment variable named `YT_COOKIES` in Render.
