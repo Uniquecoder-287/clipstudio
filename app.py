@@ -31,12 +31,42 @@ except Exception:
     YouTubeTranscriptApi = None
 
 BASE = Path(__file__).resolve().parent
-CLIPS_DIR = BASE / "clips"
-CLIPS_DIR.mkdir(exist_ok=True)
-PORT = int(os.environ.get("CLIPCUT_PORT", "5050"))
+# CLIPCUT_HOSTED=1 is set when running on a server (Render etc.):
+# clips go to a temp folder and are deleted after a while.
+HOSTED = bool(os.environ.get("CLIPCUT_HOSTED"))
+CLIPS_DIR = Path("/tmp/clipcut") if HOSTED else BASE / "clips"
+CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+PORT = int(os.environ.get("PORT") or os.environ.get("CLIPCUT_PORT", "5050"))
+CLIP_TTL = 30 * 60  # hosted: delete clips and jobs after 30 minutes
+
+# On a server, YouTube cookies can be given as an env var instead of a file.
+COOKIES_FILE = BASE / "cookies.txt"
+if os.environ.get("YT_COOKIES"):
+    COOKIES_FILE = Path("/tmp/clipcut-cookies.txt")
+    COOKIES_FILE.write_text(os.environ["YT_COOKIES"])
 
 app = Flask(__name__, static_folder=None)
 JOBS = {}
+
+
+def cleanup_loop():
+    """Hosted mode: free disk and memory by removing old clips and jobs."""
+    while True:
+        time.sleep(300)
+        cutoff = time.time() - CLIP_TTL
+        for f in CLIPS_DIR.glob("*"):
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
+            except OSError:
+                pass
+        for jid, j in list(JOBS.items()):
+            if j.get("created", 0) < cutoff:
+                JOBS.pop(jid, None)
+
+
+if HOSTED:
+    threading.Thread(target=cleanup_loop, daemon=True).start()
 
 
 # ---------------------------------------------------------------- helpers
@@ -71,9 +101,8 @@ def base_opts():
     o = {"quiet": True, "no_warnings": True, "noplaylist": True}
     if FFMPEG:
         o["ffmpeg_location"] = FFMPEG
-    cookies = BASE / "cookies.txt"
-    if cookies.exists():
-        o["cookiefile"] = str(cookies)
+    if COOKIES_FILE.exists():
+        o["cookiefile"] = str(COOKIES_FILE)
     return o
 
 
@@ -151,7 +180,17 @@ def group_lines(lines, target=12.0):
 # ----------------------------------------------------------------- routes
 @app.get("/")
 def index():
+    if HOSTED:
+        # There's no local clips folder on a server, so hide that button.
+        html = (BASE / "index.html").read_text(encoding="utf-8")
+        html = html.replace("</head>", "<style>#openFolder{display:none}</style></head>", 1)
+        return html
     return send_from_directory(BASE, "index.html")
+
+
+@app.get("/healthz")
+def healthz():
+    return "ok"
 
 
 @app.post("/api/load")
@@ -299,6 +338,8 @@ def job_file(job_id):
 
 @app.post("/api/open-folder")
 def open_folder():
+    if HOSTED:
+        return jsonify(ok=False, path="(not available on the hosted version)")
     try:
         if os.name == "nt":
             os.startfile(CLIPS_DIR)  # noqa
